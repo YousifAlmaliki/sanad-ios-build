@@ -1,0 +1,100 @@
+# Builds the iPhone app on a GitHub-hosted Mac (there is no Mac here), runs it in the iOS Simulator and keeps
+# screenshots, the app log and an unsigned .ipa (for sideloading with a free Apple ID, or for signing later).
+# Run by hand only (Actions tab > Run workflow): macOS minutes count x10 on private repos, so pushes never start it.
+# Version: CFBundleShortVersionString = package.json's version, CFBundleVersion = 0.14.21 -> 1421, same as Android.
+name: بناء الآيفون
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install and build the web app
+        run: |
+          npm ci
+          npm run build
+          npx cap sync ios
+          # the committed CapApp-SPM/Package.swift predates the plugins (sync cannot run on Windows): sync must add them
+          grep -q SanadNative ios/App/CapApp-SPM/Package.swift || { echo "cap sync did not link sanad-native"; exit 1; }
+          echo "APP_VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          echo "APP_BUILD=$(node -p "const [a,b,c]=require('./package.json').version.split('.').map(Number); if(b>99||c>99) throw 'minor/patch must stay below 100'; a*10000+b*100+c")" >> "$GITHUB_ENV"
+
+      - name: Build for the Simulator
+        working-directory: ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" \
+            GID_CLIENT_ID="${{ vars.GID_CLIENT_ID }}" GID_REVERSED_CLIENT_ID="${{ vars.GID_REVERSED_CLIENT_ID }}" \
+            build | tee xcodebuild-sim.log | grep -E "error:|warning: .*Swift|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" xcodebuild-sim.log
+
+      - name: Run in the Simulator and take screenshots
+        run: |
+          set -x
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          # Arabic + Iraq, like the main audience
+          xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array ar
+          xcrun simctl spawn "$UDID" defaults write -g AppleLocale -string ar_IQ
+          APP=$(find ios/App/build/Build/Products -maxdepth 2 -name "App.app" | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p out
+          # Capacitor on iOS prints the page's console to the app's stdout (not the system log). A plain file is block
+          # buffered and stays empty while the app runs, so attach a pseudo-terminal: lines arrive as they are printed
+          xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.yousif93.sanad > out/console.log 2>&1 &
+          APPPID=$!
+          sleep 20
+          xcrun simctl io "$UDID" screenshot out/1-launch.png
+          sleep 10
+          xcrun simctl io "$UDID" screenshot out/2-after-30s.png
+          kill $APPPID || true
+          echo "console lines: $(wc -l < out/console.log)"
+          # the page's lines start with ⚡️; error-level ones are failed self-checks or crashes
+          grep -E "\[error\]|\[warn\]|ERROR MESSAGE|Assertion" out/console.log > out/js-errors.log || true
+          echo "JS errors/warnings: $(wc -l < out/js-errors.log)"
+          # proof the log is live: our three plugins must have answered
+          grep -cE "Region|SanadDevice|GoogleDrive" out/console.log || true
+          # the app ends its self-checks with one summary line: it must be there and say 0
+          grep "self-checks failed" out/console.log || { echo "no self-check summary: the log is not live"; exit 1; }
+          grep -q "self-checks failed: 0" out/console.log
+
+      - name: Unsigned .ipa for a real iPhone
+        working-directory: ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" \
+            GID_CLIENT_ID="${{ vars.GID_CLIENT_ID }}" GID_REVERSED_CLIENT_ID="${{ vars.GID_REVERSED_CLIENT_ID }}" \
+            build | tee xcodebuild-device.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" xcodebuild-device.log
+          mkdir -p Payload ../../out
+          cp -R "$(find build-device/Build/Products -maxdepth 2 -name 'App.app' | head -1)" Payload/
+          V=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Payload/App.app/Info.plist)
+          B=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" Payload/App.app/Info.plist)
+          echo "built version $V ($B)"
+          # bash -e ignores a failing && list, so fail explicitly
+          if [ "$V" != "$APP_VERSION" ] || [ "$B" != "$APP_BUILD" ] || [ -z "$APP_BUILD" ]; then echo "version mismatch"; exit 1; fi
+          zip -qr "../../out/Sanad-$APP_VERSION-unsigned.ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sanad-ios
+          path: |
+            out/
+            ios/App/xcodebuild-*.log
+          retention-days: 14

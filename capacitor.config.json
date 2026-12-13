@@ -1,0 +1,11 @@
+{
+  "appId": "com.yousif93.sanad",
+  "appName": "Sanad",
+  "webDir": "www",
+  "backgroundColor": "#F3EEE4",
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never" },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 800, "backgroundColor": "#F3EEE4", "showSpinner": false }
+  }
+}

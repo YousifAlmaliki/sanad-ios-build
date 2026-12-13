@@ -1,0 +1,12 @@
+{
+  "name": "sanad-native",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sanad's own iOS plugins (Region, SanadDevice, GoogleDrive). Android keeps its copies in android/app.",
+  "files": ["Package.swift", "ios/Sources"],
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    }
+  }
+}

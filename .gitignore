@@ -1,0 +1,29 @@
+node_modules/
+www/
+*.log
+
+# native build output
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/build/
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+*.apk
+*.aab
+*.ipa
+
+# signing secrets — never commit
+*.jks
+*.keystore
+android/keystore.properties
+
+.DS_Store
+
+# local Claude settings
+.claude/settings.local.json
+
+# activation-code signing key — never commit, keep a backup somewhere safe
+secrets/
