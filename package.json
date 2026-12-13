@@ -1,6 +1,6 @@
 {
   "name": "sanad",
-  "version": "0.14.21",
+  "version": "0.14.22",
   "private": true,
   "description": "Sanad — household money in any currency (web, Android, iOS from one codebase)",
   "type": "module",
